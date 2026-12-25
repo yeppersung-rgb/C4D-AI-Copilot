@@ -54,6 +54,7 @@ C4D_MCP_CHEATSHEET = "\n".join([
     "- run_python({ code: str, undo_name?: str, rollback_on_error?: true }) -> execute c4d Python on main thread inside doc.StartUndo()/EndUndo() with auto-rollback on error; set `result = ...`",
     "- render_preview({ mode?: 'auto'|'octane_live'|'viewport'|'render', max_width?: 1024, frame?: int, auto_start?: true, wait_sec?: 3.5 }) -> capture JPEG preview (auto grabs Octane Live Viewer & auto-opens/starts Live Viewer if closed or in [READY] state!) and return imagePath + image",
     "- list_plugins({ query?: str, limit?: 80 }) -> list installed Cinema 4D plugins & render engines (supports '|' OR)",
+    "- gsg_library({ action: 'info'|'search_materials'|'apply_material'|'search_hdris'|'apply_hdri'|'search_gobos', query?, material_dir?, hdri_path?, assign_to?, type? }) -> browse & auto-wire local Greyscalegorilla Plus PBR materials (BaseColor/Metallic/Roughness/Normal/Bump) and HDRIs into Octane/Redshift/Standard!",
 ])
 
 
@@ -101,7 +102,7 @@ def build_system_prompt(settings, is_cli=False, mcp_instance_name=""):
         "2. SKIP REDUNDANT INSPECTION: If a live scene snapshot is already attached below, DO NOT call `scene_overview` again on turn 1 — act immediately!",
         "3. BATCH OPERATIONS: Combine multi-step modeling, MoGraph, lighting, and material setups into ONE `run_python` call when complex, and always call `c4d.EventAdd()` after modifying the document.",
         "4. FAST VISUAL VERIFICATION: When Octane is active, call `render_preview(mode='octane_live', max_width=1024, auto_start=True)` (or `mode='auto'`): if Octane Live Viewer is closed or idle in [READY] state, it automatically opens Live Viewer (Command 1029499) and starts GPU rendering (Command 1033873), waits briefly for samples, and captures the live render! Otherwise prefer `mode='viewport'` for quick checks.",
-        "5. RENDERER AWARENESS (OCTANE / REDSHIFT / STANDARD): Always check `renderer` in scene_overview. When Octane is active, prefer Octane objects (`oct_light`, `oct_camera`, `oct_sky`, `oct_daylight`), `octane_object` tags, and `manage_materials(type='octane')` (Universal PBR). When Redshift is active, prefer Redshift lights/materials.",
+        "5. RENDERER & ASSET LIBRARY AWARENESS (OCTANE / REDSHIFT / GREYSCALEGORILLA): Always check `renderer` in scene_overview. When Octane is active, prefer Octane objects (`oct_light`, `oct_camera`, `oct_sky`, `oct_daylight`), `octane_object` tags, and `manage_materials(type='octane')` (Universal PBR). When the user asks for realistic studio materials/HDRIs or mentions Greyscalegorilla (GSG), use `gsg_library` to search & auto-apply their local GSG PBR material packs and HDRIs!",
         "6. CLEAN SCENE HYGIENE: Use descriptive object/material names, group related items under Null objects, and respect Cinema 4D R25/2023/2024/2025 Python 3 API compatibility.",
     ]
 

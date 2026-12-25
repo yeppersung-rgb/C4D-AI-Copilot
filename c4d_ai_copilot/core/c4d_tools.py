@@ -895,6 +895,35 @@ def _try_setup_octane_material(doc, name, args):
                         pass
             return False
 
+        def _make_oct_img_shader(fpath, is_data=False):
+            if not fpath or not os.path.isfile(str(fpath)):
+                return None
+            sh = c4d.BaseShader(ID_OCTANE_IMAGE_TEXTURE)
+            if sh is None:
+                return None
+            file_param = getattr(c4d, "IMAGETEXTURE_FILE", None)
+            if file_param is not None:
+                try:
+                    sh[file_param] = str(fpath)
+                except Exception:
+                    pass
+            if is_data:
+                # Set linear / float mode for roughness, metallic, normal, bump maps
+                gamma_param = getattr(c4d, "IMAGETEXTURE_GAMMA", None)
+                if gamma_param is not None:
+                    try:
+                        sh[gamma_param] = 1.0
+                    except Exception:
+                        pass
+                mode_param = getattr(c4d, "IMAGETEXTURE_MODE", None)
+                if mode_param is not None:
+                    try:
+                        sh[mode_param] = 1  # Float / Greyscale
+                    except Exception:
+                        pass
+            mat.InsertShader(sh)
+            return sh
+
         if args.get("base_color") and len(args["base_color"]) >= 3:
             _set_first_attr(
                 ("OCT_MATERIAL_DIFFUSE_COLOR", "OCT_MAT_UNIVERSAL_ALBEDO_COLOR"),
@@ -902,24 +931,42 @@ def _try_setup_octane_material(doc, name, args):
             )
 
         if args.get("image_path") and os.path.isfile(str(args["image_path"])):
-            sh = c4d.BaseShader(ID_OCTANE_IMAGE_TEXTURE)
+            sh = _make_oct_img_shader(args["image_path"], is_data=False)
             if sh is not None:
-                file_param = getattr(c4d, "IMAGETEXTURE_FILE", None)
-                if file_param is not None:
-                    try:
-                        sh[file_param] = str(args["image_path"])
-                    except Exception:
-                        pass
-                mat.InsertShader(sh)
                 _set_first_attr(("OCT_MATERIAL_DIFFUSE_LINK", "OCT_MAT_UNIVERSAL_ALBEDO_LINK"), sh)
 
-        if args.get("roughness") is not None:
+        if args.get("metallic_map") and os.path.isfile(str(args["metallic_map"])):
+            sh = _make_oct_img_shader(args["metallic_map"], is_data=True)
+            if sh is not None:
+                _set_first_attr(("OCT_MAT_UNIVERSAL_METALLIC_LINK", "OCT_MATERIAL_METALLIC_LINK"), sh)
+        elif args.get("metallic") is not None:
+            mval = max(0.0, min(1.0, float(args["metallic"])))
+            _set_first_attr(("OCT_MAT_UNIVERSAL_METALLIC_FLOAT", "OCT_MATERIAL_METALLIC_FLOAT"), mval)
+
+        if args.get("roughness_map") and os.path.isfile(str(args["roughness_map"])):
+            sh = _make_oct_img_shader(args["roughness_map"], is_data=True)
+            if sh is not None:
+                _set_first_attr(("OCT_MATERIAL_ROUGHNESS_LINK", "OCT_MAT_SPECULAR_ROUGHNESS_LINK"), sh)
+        elif args.get("roughness") is not None:
             rval = max(0.0, min(1.0, float(args["roughness"])))
             _set_first_attr(("OCT_MATERIAL_ROUGHNESS_FLOAT", "OCT_MAT_SPECULAR_ROUGHNESS_FLOAT"), rval)
 
-        if args.get("metallic") is not None:
-            mval = max(0.0, min(1.0, float(args["metallic"])))
-            _set_first_attr(("OCT_MAT_UNIVERSAL_METALLIC_FLOAT", "OCT_MATERIAL_METALLIC_FLOAT"), mval)
+        if args.get("normal_map") and os.path.isfile(str(args["normal_map"])):
+            sh = _make_oct_img_shader(args["normal_map"], is_data=False)
+            if sh is not None:
+                # Normal map uses RGB (mode 0) with gamma 1.0
+                gamma_param = getattr(c4d, "IMAGETEXTURE_GAMMA", None)
+                if gamma_param is not None:
+                    try:
+                        sh[gamma_param] = 1.0
+                    except Exception:
+                        pass
+                _set_first_attr(("OCT_MATERIAL_NORMAL_LINK",), sh)
+
+        if args.get("bump_map") and os.path.isfile(str(args["bump_map"])):
+            sh = _make_oct_img_shader(args["bump_map"], is_data=True)
+            if sh is not None:
+                _set_first_attr(("OCT_MATERIAL_BUMP_LINK",), sh)
 
         if args.get("ior") is not None:
             _set_first_attr(("OCT_MATERIAL_INDEX", "OCT_MAT_UNIVERSAL_DIELECTRIC_IOR"), float(args["ior"]))
@@ -1001,6 +1048,20 @@ def _tool_manage_materials(args):
                 sh[c4d.BITMAPSHADER_FILENAME] = str(args["image_path"])
                 mat.InsertShader(sh)
                 mat[c4d.MATERIAL_COLOR_SHADER] = sh
+
+            if args.get("normal_map") and os.path.isfile(str(args["normal_map"])):
+                mat[c4d.MATERIAL_USE_NORMAL] = True
+                sh = c4d.BaseShader(c4d.Xbitmap)
+                sh[c4d.BITMAPSHADER_FILENAME] = str(args["normal_map"])
+                mat.InsertShader(sh)
+                mat[c4d.MATERIAL_NORMAL_SHADER] = sh
+
+            if args.get("bump_map") and os.path.isfile(str(args["bump_map"])):
+                mat[c4d.MATERIAL_USE_BUMP] = True
+                sh = c4d.BaseShader(c4d.Xbitmap)
+                sh[c4d.BITMAPSHADER_FILENAME] = str(args["bump_map"])
+                mat.InsertShader(sh)
+                mat[c4d.MATERIAL_BUMP_SHADER] = sh
 
             if args.get("roughness") is not None or args.get("metallic") is not None:
                 mat[c4d.MATERIAL_USE_REFLECTION] = True
@@ -1602,6 +1663,227 @@ def _tool_list_plugins(args):
 
 
 # ---------------------------------------------------------------------------
+# Tool 11: gsg_library (Greyscalegorilla Plus PBR Materials, HDRIs & Gobos)
+# ---------------------------------------------------------------------------
+_PBR_IMAGE_EXTS = (".jpg", ".jpeg", ".png", ".tif", ".tiff", ".exr", ".hdr", ".bmp")
+
+
+def _find_gsg_root(custom_root=""):
+    if custom_root and os.path.isdir(custom_root):
+        return custom_root
+    home = os.path.expanduser("~")
+    candidates = [
+        r"D:\Greyscalegorilla",
+        r"C:\Greyscalegorilla",
+        r"E:\Greyscalegorilla",
+        r"F:\Greyscalegorilla",
+        os.path.join(home, "Documents", "Greyscalegorilla"),
+        os.path.join(home, "Greyscalegorilla"),
+        os.path.join(os.environ.get("PROGRAMDATA", r"C:\ProgramData"), "Greyscalegorilla"),
+    ]
+    for p in candidates:
+        if p and os.path.isdir(p):
+            return p
+    return ""
+
+
+def _scan_pbr_folder(folder_path):
+    """Classify PBR texture maps inside a GSG material folder into standard channels."""
+    channels = {}
+    if not folder_path or not os.path.isdir(folder_path):
+        return channels
+    files = sorted(os.listdir(folder_path))
+    for fname in files:
+        low = fname.lower()
+        if not low.endswith(_PBR_IMAGE_EXTS):
+            continue
+        if "mask" in low or "edgetint" in low:
+            continue
+        full = os.path.join(folder_path, fname)
+        if not os.path.isfile(full):
+            continue
+        if any(k in low for k in ("_basecolor", "_albedo", "_diff", "_color", "_col.")):
+            channels.setdefault("basecolor", full)
+        elif any(k in low for k in ("_metallic", "_metal")):
+            channels.setdefault("metallic", full)
+        elif any(k in low for k in ("_roughness", "_rough")):
+            channels.setdefault("roughness", full)
+        elif any(k in low for k in ("_norm", "_normal")) and "coat" not in low:
+            channels.setdefault("normal", full)
+        elif any(k in low for k in ("_bump", "_height", "_disp")):
+            channels.setdefault("bump", full)
+    return channels
+
+
+def _tool_gsg_library(args):
+    action = str(args.get("action") or "info").lower().strip()
+    root = _find_gsg_root(str(args.get("custom_root") or "").strip())
+    if not root:
+        return {
+            "ok": False,
+            "error": "未在本机检测到 Greyscalegorilla 资产目录（可通过 custom_root 指定路径）。",
+        }
+
+    query = str(args.get("query") or "").strip().lower()
+    terms = [t.strip() for t in query.split("|") if t.strip()] if query else []
+    limit = max(1, min(int(args.get("limit", 40) or 40), 150))
+
+    mat_root = os.path.join(root, "materials")
+    hdri_root = os.path.join(root, "hdris")
+    gobo_root = os.path.join(root, "gobos")
+
+    if action == "info":
+        packs = []
+        if os.path.isdir(mat_root):
+            packs = sorted(d for d in os.listdir(mat_root) if os.path.isdir(os.path.join(mat_root, d)))
+        hdri_packs = []
+        if os.path.isdir(hdri_root):
+            hdri_packs = sorted(d for d in os.listdir(hdri_root) if os.path.isdir(os.path.join(hdri_root, d)))
+        gobo_packs = []
+        if os.path.isdir(gobo_root):
+            gobo_packs = sorted(d for d in os.listdir(gobo_root) if os.path.isdir(os.path.join(gobo_root, d)))
+        return {
+            "ok": True,
+            "root": root,
+            "materialPacks": packs,
+            "hdriPacks": hdri_packs,
+            "goboPacks": gobo_packs,
+        }
+
+    if action == "search_materials":
+        if not os.path.isdir(mat_root):
+            return {"ok": False, "error": f"未找到材质目录: {mat_root}"}
+        matches = []
+        for pack in sorted(os.listdir(mat_root)):
+            pack_dir = os.path.join(mat_root, pack)
+            if not os.path.isdir(pack_dir):
+                continue
+            for item in sorted(os.listdir(pack_dir)):
+                item_dir = os.path.join(pack_dir, item)
+                if not os.path.isdir(item_dir) or "additional_maps" in item.lower():
+                    continue
+                hay = f"{pack} {item}".lower()
+                if terms and not any(t in hay for t in terms):
+                    continue
+                maps = _scan_pbr_folder(item_dir)
+                if not maps:
+                    continue
+                matches.append({
+                    "name": item,
+                    "pack": pack,
+                    "material_dir": item_dir,
+                    "channels": sorted(maps.keys()),
+                })
+                if len(matches) >= limit:
+                    break
+            if len(matches) >= limit:
+                break
+        return {"ok": True, "root": root, "count": len(matches), "materials": matches}
+
+    if action == "apply_material":
+        mat_dir = str(args.get("material_dir") or "").strip()
+        if not mat_dir or not os.path.isdir(mat_dir):
+            return {"ok": False, "error": f"无效的 GSG 材质目录: {mat_dir}"}
+        maps = _scan_pbr_folder(mat_dir)
+        if not maps:
+            return {"ok": False, "error": f"在目录中未找到可用的 PBR 贴图: {mat_dir}"}
+        mat_name = str(args.get("name") or os.path.basename(mat_dir)).strip()
+        mat_args = {
+            "name": mat_name,
+            "type": args.get("type") or "auto",
+            "assign_to": args.get("assign_to") or [],
+            "image_path": maps.get("basecolor", ""),
+            "metallic_map": maps.get("metallic", ""),
+            "roughness_map": maps.get("roughness", ""),
+            "normal_map": maps.get("normal", ""),
+            "bump_map": maps.get("bump", ""),
+        }
+        res = _tool_manage_materials(mat_args)
+        if isinstance(res, dict):
+            res["gsgMaterialDir"] = mat_dir
+            res["wiredChannels"] = sorted(maps.keys())
+        return res
+
+    if action in ("search_hdris", "search_gobos"):
+        base_dir = hdri_root if action == "search_hdris" else gobo_root
+        if not os.path.isdir(base_dir):
+            return {"ok": False, "error": f"未找到目录: {base_dir}"}
+        exts = (".hdr", ".exr", ".jpg", ".png") if action == "search_hdris" else _PBR_IMAGE_EXTS
+        results = []
+        for dirpath, _dnames, fnames in os.walk(base_dir):
+            if "thumbnail" in dirpath.lower():
+                continue
+            for fn in sorted(fnames):
+                if not fn.lower().endswith(exts):
+                    continue
+                full = os.path.join(dirpath, fn)
+                rel = os.path.relpath(full, base_dir)
+                if terms and not any(t in rel.lower() for t in terms):
+                    continue
+                results.append({"name": os.path.splitext(fn)[0], "path": full, "relPath": rel})
+                if len(results) >= limit:
+                    break
+            if len(results) >= limit:
+                break
+        return {"ok": True, "root": base_dir, "count": len(results), "items": results}
+
+    if action == "apply_hdri":
+        hdri_path = str(args.get("hdri_path") or "").strip()
+        if not hdri_path or not os.path.isfile(hdri_path):
+            return {"ok": False, "error": f"无效的 HDRI 文件路径: {hdri_path}"}
+        doc = c4d.documents.GetActiveDocument()
+        if doc is None:
+            return {"ok": False, "error": "当前没有打开的 Cinema 4D 场景文档。"}
+        renderer = _get_renderer_name(doc)
+        doc.StartUndo()
+        try:
+            sky = _find_object(doc, "GSG_HDRI_Sky")
+            if sky is None:
+                sky = c4d.BaseObject(5105)  # Osky
+                sky.SetName("GSG_HDRI_Sky")
+                doc.InsertObject(sky)
+                doc.AddUndo(c4d.UNDOTYPE_NEWOBJ, sky)
+            else:
+                doc.AddUndo(c4d.UNDOTYPE_CHANGE, sky)
+
+            if renderer == "Octane":
+                env_tag = sky.GetTag(ID_OCTANE_ENV_TAG)
+                if env_tag is None:
+                    env_tag = c4d.BaseTag(ID_OCTANE_ENV_TAG)
+                    if env_tag:
+                        sky.InsertTag(env_tag)
+                if env_tag is not None:
+                    sh = c4d.BaseShader(ID_OCTANE_IMAGE_TEXTURE)
+                    if sh is not None:
+                        file_param = getattr(c4d, "IMAGETEXTURE_FILE", None)
+                        if file_param is not None:
+                            try:
+                                sh[file_param] = hdri_path
+                            except Exception:
+                                pass
+                        env_tag.InsertShader(sh)
+                        tex_param = getattr(c4d, "ENVIRONMENTTAG_TEXTURE", None)
+                        if tex_param is not None:
+                            try:
+                                env_tag[tex_param] = sh
+                            except Exception:
+                                pass
+            else:
+                mat_res = _tool_manage_materials({
+                    "name": f"GSG_HDRI_{os.path.splitext(os.path.basename(hdri_path))[0]}",
+                    "type": "standard",
+                    "image_path": hdri_path,
+                    "assign_to": ["GSG_HDRI_Sky"],
+                })
+        finally:
+            doc.EndUndo()
+            c4d.EventAdd()
+        return {"ok": True, "skyObject": sky.GetName(), "renderer": renderer, "hdriPath": hdri_path}
+
+    return {"ok": False, "error": f"未知 gsg_library action: {action}"}
+
+
+# ---------------------------------------------------------------------------
 # Tool Registry & Dispatcher
 # ---------------------------------------------------------------------------
 TOOL_DEFINITIONS = [
@@ -1719,6 +2001,10 @@ TOOL_DEFINITIONS = [
                 "emission_color": {"type": "array", "items": {"type": "number"}},
                 "emission_strength": {"type": "number"},
                 "image_path": {"type": "string"},
+                "metallic_map": {"type": "string"},
+                "roughness_map": {"type": "string"},
+                "normal_map": {"type": "string"},
+                "bump_map": {"type": "string"},
             },
             "required": ["name"],
         },
@@ -1790,6 +2076,29 @@ TOOL_DEFINITIONS = [
             },
         },
     },
+    {
+        "name": "gsg_library",
+        "description": "Browse and apply local Greyscalegorilla Plus assets (PBR materials, HDRIs, Gobos). Actions: 'info' (list installed GSG packs), 'search_materials' (search PBR materials by '|' OR query), 'apply_material' (auto-wire BaseColor/Metallic/Roughness/Normal/Bump into Octane Universal / Redshift / Standard and assign to objects), 'search_hdris', 'apply_hdri', 'search_gobos'.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "action": {
+                    "type": "string",
+                    "enum": ["info", "search_materials", "apply_material", "search_hdris", "apply_hdri", "search_gobos"],
+                    "default": "info",
+                },
+                "query": {"type": "string"},
+                "material_dir": {"type": "string"},
+                "hdri_path": {"type": "string"},
+                "name": {"type": "string"},
+                "type": {"type": "string", "enum": ["auto", "standard", "octane", "redshift"], "default": "auto"},
+                "assign_to": {"type": "array", "items": {"type": "string"}},
+                "custom_root": {"type": "string"},
+                "limit": {"type": "integer", "default": 40},
+            },
+            "required": ["action"],
+        },
+    },
 ]
 
 _TOOL_HANDLERS = {
@@ -1803,6 +2112,7 @@ _TOOL_HANDLERS = {
     "run_python": _tool_run_python,
     "render_preview": _tool_render_preview,
     "list_plugins": _tool_list_plugins,
+    "gsg_library": _tool_gsg_library,
 }
 
 

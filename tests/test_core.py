@@ -136,11 +136,11 @@ class TestMCPServerAndHTTPAPI(unittest.TestCase):
 
         list_res = self._post_json("/mcp", {"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
         tool_names = [t["name"] for t in list_res["result"]["tools"]]
-        self.assertEqual(len(tool_names), 10)
+        self.assertEqual(len(tool_names), 11)
         for expected in (
             "scene_overview", "get_object_info", "create_objects",
             "modify_objects", "delete_objects", "manage_materials",
-            "manage_mograph", "run_python", "render_preview", "list_plugins",
+            "manage_mograph", "run_python", "render_preview", "list_plugins", "gsg_library",
         ):
             self.assertIn(expected, tool_names)
 
@@ -167,6 +167,14 @@ class TestMCPServerAndHTTPAPI(unittest.TestCase):
 
 
 class TestC4DToolsAndBridge(unittest.TestCase):
+    def test_gsg_pbr_scanner(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for fn in ("Mat_basecolor.jpg", "Mat_metallic.jpg", "Mat_roughness.jpg", "Mat_normal.tif", "Mat_height.exr"):
+                with open(os.path.join(tmp, fn), "wb") as f:
+                    f.write(b"0")
+            maps = c4d_tools._scan_pbr_folder(tmp)
+            self.assertEqual(set(maps.keys()), {"basecolor", "metallic", "roughness", "normal", "bump"})
+
     def test_tool_definitions_match_handlers(self):
         def_names = {t["name"] for t in c4d_tools.TOOL_DEFINITIONS}
         handler_names = set(c4d_tools._TOOL_HANDLERS.keys())
