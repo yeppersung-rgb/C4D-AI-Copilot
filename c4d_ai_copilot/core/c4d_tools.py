@@ -128,7 +128,7 @@ _TAG_TYPE_IDS = {
     "simulation_collider": 180000102,
 }
 
-# Octane Plugin IDs
+# Octane Plugin & Command IDs
 ID_OCTANE_MATERIAL = 1029501
 ID_OCTANE_IMAGE_TEXTURE = 1029508
 ID_OCTANE_BLACKBODY_EMISSION = 1029641
@@ -137,6 +137,11 @@ ID_OCTANE_LIGHT_TAG = 1029526
 ID_OCTANE_CAMERA_TAG = 1029524
 ID_OCTANE_ENV_TAG = 1029643
 ID_OCTANE_DAYLIGHT_TAG = 1029754
+ID_OCTANE_LIVE_VIEWER_WIN = 1029499   # Command: Live Viewer Window
+ID_OCTANE_START_RENDER = 1033873      # Command: Start OctaneRender
+ID_OCTANE_PAUSE_RENDER = 1033954      # Command: Pause OctaneRender
+ID_OCTANE_STOP_RENDER = 1033955       # Command: Stop OctaneRender
+ID_OCTANE_STOP_RESET = 1033956        # Command: Stop&Reset OctaneRender
 
 
 def is_c4d_available():
@@ -1314,6 +1319,28 @@ $bmp = New-Object System.Drawing.Bitmap($w, $h)
 $g = [System.Drawing.Graphics]::FromImage($bmp)
 $g.CopyFromScreen($pt.X, $pt.Y, 0, 0, (New-Object System.Drawing.Size($w, $h)))
 $g.Dispose()
+
+# Sample center 60% of Live Viewer to detect unstarted [READY] blank grey/black canvas
+$samples = New-Object System.Collections.Generic.List[double]
+$x0 = [int]($w * 0.2); $x1 = [int]($w * 0.8)
+$y0 = [int]($h * 0.25); $y1 = [int]($h * 0.85)
+$stepX = [Math]::Max(1, [int](($x1 - $x0) / 10))
+$stepY = [Math]::Max(1, [int](($y1 - $y0) / 10))
+for ($sx = $x0; $sx -lt $x1; $sx += $stepX) {{
+    for ($sy = $y0; $sy -lt $y1; $sy += $stepY) {{
+        $px = $bmp.GetPixel($sx, $sy)
+        $lum = 0.299 * $px.R + 0.587 * $px.G + 0.114 * $px.B
+        $samples.Add($lum)
+    }}
+}}
+$mean = 0.0
+foreach ($v in $samples) {{ $mean += $v }}
+if ($samples.Count -gt 0) {{ $mean /= $samples.Count }}
+$var = 0.0
+foreach ($v in $samples) {{ $d = $v - $mean; $var += $d * $d }}
+if ($samples.Count -gt 0) {{ $var /= $samples.Count }}
+$isBlank = if ($var -lt 4.0) {{ 1 }} else {{ 0 }}
+
 $maxW = {int(max_width)}
 if ($w -gt $maxW) {{
     $nh = [int][Math]::Round($h * ($maxW / [double]$w))
@@ -1328,7 +1355,7 @@ if ($w -gt $maxW) {{
 }}
 $bmp.Save('{escaped_out}', [System.Drawing.Imaging.ImageFormat]::Jpeg)
 $bmp.Dispose()
-Write-Output "$w,$h"
+Write-Output "$w,$h,$isBlank"
 exit 0
 """
     startupinfo = subprocess.STARTUPINFO()
@@ -1349,16 +1376,20 @@ exit 0
         return {"ok": False, "error": f"抓取 Octane Live Viewer 异常: {exc}"}
 
     if proc.returncode == 0 and os.path.isfile(out_path):
-        w, h = int(max_width), int(max_width * 9 // 16)
+        w, h, is_blank = int(max_width), int(max_width * 9 // 16), False
         try:
             parts = proc.stdout.strip().splitlines()[-1].split(",")
             w, h = int(parts[0]), int(parts[1])
+            if len(parts) >= 3:
+                is_blank = (parts[2].strip() == "1")
         except Exception:
             pass
         with open(out_path, "rb") as f:
             b64 = base64.b64encode(f.read()).decode("ascii")
         return {
             "ok": True,
+            "windowFound": True,
+            "isBlank": is_blank,
             "mode": "octane_live",
             "source": "octane_live_viewer",
             "width": w,
@@ -1369,8 +1400,100 @@ exit 0
         }
     return {
         "ok": False,
+        "windowFound": False,
+        "isBlank": True,
         "error": "未找到当前 Cinema 4D 进程的独立 Octane Live Viewer 窗口（请确认 Live Viewer 已打开且未最小化/未完全被遮挡）。",
     }
+
+
+def _start_octane_live_viewer_main(open_window=True):
+    """Run on C4D's main thread to open Octane Live Viewer and start live rendering."""
+    if open_window:
+        try:
+            c4d.CallCommand(ID_OCTANE_LIVE_VIEWER_WIN)
+        except Exception:
+            pass
+    try:
+        c4d.CallCommand(ID_OCTANE_START_RENDER)
+    except Exception:
+        pass
+    try:
+        c4d.EventAdd()
+    except Exception:
+        pass
+    return True
+
+
+def _render_preview_async_aware(args):
+    """Non-blocking wrapper for render_preview so Octane Live Viewer can open/start and render
+    while Cinema 4D's main thread stays completely responsive."""
+    mode = str(args.get("mode") or "auto").lower().strip()
+    max_width = max(256, min(int(args.get("max_width", 1024) or 1024), 2048))
+    auto_start = bool(args.get("auto_start", True))
+    force_start = bool(args.get("force_start", False))
+    wait_sec = max(0.5, min(float(args.get("wait_sec", 3.5) or 3.5), 15.0))
+    frame = args.get("frame")
+
+    def _prep_doc():
+        doc = c4d.documents.GetActiveDocument()
+        if doc is None:
+            return {"ok": False, "error": "当前没有打开的 Cinema 4D 场景文档。"}
+        fps = int(doc.GetFps() or 30)
+        if frame is not None:
+            doc.SetTime(c4d.BaseTime(int(frame), fps))
+            doc.ExecutePasses(None, True, True, True, c4d.BUILDFLAGS_NONE)
+            c4d.EventAdd()
+        return {
+            "ok": True,
+            "renderer": _get_renderer_name(doc),
+            "frame": int(doc.GetTime().GetFrame(fps)),
+        }
+
+    meta = _run_in_main_thread(_prep_doc)
+    if not meta.get("ok"):
+        return meta
+
+    renderer = meta["renderer"]
+    cur_frame = meta["frame"]
+
+    if mode == "octane_live" or (mode == "auto" and renderer == "Octane"):
+        lv_res = _capture_octane_live_viewer(max_width=max_width)
+        need_start = force_start or (auto_start and (not lv_res.get("windowFound") or lv_res.get("isBlank")))
+        auto_started = False
+
+        if need_start:
+            _run_in_main_thread(_start_octane_live_viewer_main, open_window=not lv_res.get("windowFound"))
+            auto_started = True
+            # Sleep on background thread (NEVER blocking C4D's main thread!) so Octane renders samples
+            if not _is_main_thread():
+                time.sleep(wait_sec)
+            lv_res = _capture_octane_live_viewer(max_width=max_width)
+            # If still blank right after cold-starting Octane GPU kernel, give it one extra short breath
+            if lv_res.get("windowFound") and lv_res.get("isBlank") and not _is_main_thread():
+                time.sleep(2.0)
+                lv_res = _capture_octane_live_viewer(max_width=max_width)
+
+        if lv_res.get("ok") and not lv_res.get("isBlank"):
+            lv_res["frame"] = cur_frame
+            lv_res["autoStarted"] = auto_started
+            return lv_res
+
+        # If window found & rendered or user explicitly wants octane_live even if dark scene
+        if lv_res.get("ok") and auto_started:
+            lv_res["frame"] = cur_frame
+            lv_res["autoStarted"] = True
+            lv_res["note"] = "已自动启动 Octane Live Viewer 并抓取当前画面。"
+            return lv_res
+
+        fallback_args = dict(args)
+        fallback_args["mode"] = "viewport"
+        fallback_args["_lv_note"] = (lv_res.get("error") or "Octane Live Viewer 未返回有效画面。") + " 已自动回退到视口预览。"
+        return _run_in_main_thread(_tool_render_preview, fallback_args)
+
+    next_args = dict(args)
+    if mode == "auto":
+        next_args["mode"] = "viewport"
+    return _run_in_main_thread(_tool_render_preview, next_args)
 
 
 def _tool_render_preview(args):
@@ -1378,24 +1501,10 @@ def _tool_render_preview(args):
     if doc is None:
         return {"ok": False, "error": "当前没有打开的 Cinema 4D 场景文档。"}
 
-    mode = str(args.get("mode") or "auto").lower().strip()
+    mode = str(args.get("mode") or "viewport").lower().strip()
     max_width = max(256, min(int(args.get("max_width", 1024) or 1024), 2048))
     frame = args.get("frame")
-    renderer = _get_renderer_name(doc)
-
-    # Fast path: capture Octane Live Viewer directly when requested (or in auto mode with Octane active)
-    lv_fallback_note = ""
-    if mode == "octane_live" or (mode == "auto" and renderer == "Octane"):
-        lv_res = _capture_octane_live_viewer(max_width=max_width)
-        if lv_res.get("ok"):
-            fps = int(doc.GetFps() or 30)
-            lv_res["frame"] = int(doc.GetTime().GetFrame(fps))
-            return lv_res
-        if mode == "octane_live":
-            lv_fallback_note = lv_res.get("error", "") + " 已自动回退到视口预览。"
-        mode = "viewport"
-    elif mode == "auto":
-        mode = "viewport"
+    lv_fallback_note = str(args.get("_lv_note") or "")
 
     fps = int(doc.GetFps() or 30)
     prev_time = doc.GetTime()
@@ -1658,13 +1767,15 @@ TOOL_DEFINITIONS = [
     },
     {
         "name": "render_preview",
-        "description": "Capture a JPEG preview of the Cinema 4D scene for visual self-inspection: `mode='octane_live'` grabs the live Octane Live Viewer window directly (~0.1s, zero re-render), `mode='viewport'` uses fast Viewport Renderer, `mode='render'` renders with the active engine, and `mode='auto'` prefers Octane Live Viewer when Octane is active else Viewport.",
+        "description": "Capture a JPEG preview of the Cinema 4D scene for visual self-inspection: `mode='octane_live'` grabs the Octane Live Viewer window directly (and if closed or in [READY] unstarted state, automatically opens Live Viewer & triggers Start OctaneRender when `auto_start=True`!), `mode='viewport'` uses fast Viewport Renderer, `mode='render'` renders with the active engine, and `mode='auto'` prefers Octane Live Viewer when Octane is active else Viewport.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "mode": {"type": "string", "enum": ["auto", "octane_live", "viewport", "render"], "default": "auto"},
                 "max_width": {"type": "integer", "default": 1024},
                 "frame": {"type": "integer"},
+                "auto_start": {"type": "boolean", "default": True},
+                "wait_sec": {"type": "number", "default": 3.5},
             },
         },
     },
@@ -1703,6 +1814,8 @@ def execute_tool(name, arguments=None):
     if c4d is None:
         return {"ok": False, "error": "当前未运行在 Cinema 4D 环境中。"}
     try:
+        if name == "render_preview":
+            return _render_preview_async_aware(arguments or {})
         return _run_in_main_thread(handler, arguments or {})
     except Exception as exc:
         return {"ok": False, "error": str(exc), "traceback": traceback.format_exc()[-1500:]}

@@ -52,7 +52,7 @@ C4D_MCP_CHEATSHEET = "\n".join([
     "- manage_materials({ name, type?: 'auto'|'standard'|'octane'|'redshift', assign_to?: [str], base_color?, metallic?, roughness?, ior?, transparency?, emission_color?, emission_strength?, image_path? })",
     "- manage_mograph({ cloner_name, mode?: 'grid'|'linear'|'radial'|'object'|'honeycomb', count?, size?, radius?, effectors?: [{ type, name?, position?, rotation_deg?, scale?, strength? }] })",
     "- run_python({ code: str, undo_name?: str, rollback_on_error?: true }) -> execute c4d Python on main thread inside doc.StartUndo()/EndUndo() with auto-rollback on error; set `result = ...`",
-    "- render_preview({ mode?: 'auto'|'octane_live'|'viewport'|'render', max_width?: 1024, frame?: int }) -> capture JPEG preview (auto grabs Octane Live Viewer directly when Octane is active!) and return imagePath + image",
+    "- render_preview({ mode?: 'auto'|'octane_live'|'viewport'|'render', max_width?: 1024, frame?: int, auto_start?: true, wait_sec?: 3.5 }) -> capture JPEG preview (auto grabs Octane Live Viewer & auto-opens/starts Live Viewer if closed or in [READY] state!) and return imagePath + image",
     "- list_plugins({ query?: str, limit?: 80 }) -> list installed Cinema 4D plugins & render engines (supports '|' OR)",
 ])
 
@@ -100,7 +100,7 @@ def build_system_prompt(settings, is_cli=False, mcp_instance_name=""):
         "1. UNITS & COORDINATES: Cinema 4D uses Y-up, left-handed coordinates, default unit is centimeters (cm; default Cube is 200x200x200 cm), and rotations are HPB Euler (Heading=Y, Pitch=X, Bank=Z).",
         "2. SKIP REDUNDANT INSPECTION: If a live scene snapshot is already attached below, DO NOT call `scene_overview` again on turn 1 — act immediately!",
         "3. BATCH OPERATIONS: Combine multi-step modeling, MoGraph, lighting, and material setups into ONE `run_python` call when complex, and always call `c4d.EventAdd()` after modifying the document.",
-        "4. FAST VISUAL VERIFICATION: When Octane is active, prefer `render_preview(mode='octane_live', max_width=1024)` (or `mode='auto'`) to grab the live Octane Live Viewer window directly in ~0.1s without re-rendering! Otherwise prefer `mode='viewport'` for quick checks, and `mode='render'` only for final renderer verification.",
+        "4. FAST VISUAL VERIFICATION: When Octane is active, call `render_preview(mode='octane_live', max_width=1024, auto_start=True)` (or `mode='auto'`): if Octane Live Viewer is closed or idle in [READY] state, it automatically opens Live Viewer (Command 1029499) and starts GPU rendering (Command 1033873), waits briefly for samples, and captures the live render! Otherwise prefer `mode='viewport'` for quick checks.",
         "5. RENDERER AWARENESS (OCTANE / REDSHIFT / STANDARD): Always check `renderer` in scene_overview. When Octane is active, prefer Octane objects (`oct_light`, `oct_camera`, `oct_sky`, `oct_daylight`), `octane_object` tags, and `manage_materials(type='octane')` (Universal PBR). When Redshift is active, prefer Redshift lights/materials.",
         "6. CLEAN SCENE HYGIENE: Use descriptive object/material names, group related items under Null objects, and respect Cinema 4D R25/2023/2024/2025 Python 3 API compatibility.",
     ]
