@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>C4D AI Copilot</title>
+    <link rel="stylesheet" href="/ui/styles.css" />
+</head>
+<body>
+    <div class="app-shell">
+        <header class="topbar">
+            <div class="brand">
+                <span class="brand-dot"></span>
+                <span>C4D AI Copilot</span>
+            </div>
+            <div class="topbar-controls">
+                <select id="providerSelect" title="切换 AI 引擎">
+                    <optgroup label="账号直连（免 API Key）">
+                        <option value="gemini-cli">Google 账号（免 API）</option>
+                        <option value="claude-cli">Claude 账号（免 API）</option>
+                        <option value="codex-cli">OpenAI 账号（免 API）</option>
+                    </optgroup>
+                    <optgroup label="API Key 接口">
+                        <option value="openrouter">OpenRouter API</option>
+                        <option value="openai">OpenAI API</option>
+                        <option value="anthropic">Anthropic API</option>
+                        <option value="gemini">Google Gemini API</option>
+                        <option value="custom">自定义兼容接口</option>
+                    </optgroup>
+                </select>
+                <button id="newChatBtn" class="icon-btn" title="新建对话（保留历史记录）">＋</button>
+                <button id="historyBtn" class="icon-btn" title="历史对话记录">🕘</button>
+                <button id="settingsBtn" class="icon-btn" title="接口与设置">⚙</button>
+            </div>
+        </header>
+
+        <div class="status-bar">
+            <span id="docStatus" class="status-text">Cinema 4D: 连接中…</span>
+            <span class="pill" id="mcpStatus" title="点击复制本实例 MCP 地址（按 PID 隔离，多开不冲突）">
+                <span class="pill-dot online" id="mcpDot"></span>
+                <span id="mcpLabel">MCP</span>
+            </span>
+        </div>
+
+        <main class="chat-area" id="chatArea">
+            <div class="welcome" id="welcomeBox">
+                <div class="welcome-badge">Cinema 4D · In-Process AI</div>
+                <h2>C4D AI Copilot</h2>
+                <p>开源免费、多开隔离的 Cinema 4D AI 副驾驶。<br/>点击右上角 <strong>⚙</strong> 登录账号或配置 API Key 即可开始。</p>
+                <div class="quick-chips">
+                    <button class="chip" data-prompt="请先调用 scene_overview 分析我当前打开的 Cinema 4D 场景结构、物体、材质和渲染设置。">🔍 分析当前场景</button>
+                    <button class="chip" data-prompt="请调用 render_preview 截取当前视口预览画面，帮我分析构图、打光和材质有没有可以优化的地方。">🖼 视口预览与诊断</button>
+                    <button class="chip" data-prompt="请帮我搭建一套专业影棚三点布光（主光、辅光、轮廓光），并把主物体赋予一个高质感金属材质，最后渲染预览确认效果。">💡 影棚三点布光</button>
+                    <button class="chip" data-prompt="请创建一个圆角立方体放进 MoGraph 克隆器（3x3x3 网格阵列），添加随机效果器做位置和旋转微调，最后渲染预览。">🧊 MoGraph 克隆阵列</button>
+                </div>
+            </div>
+        </main>
+
+        <footer class="composer">
+            <div id="attachmentBar" class="attachment-bar hidden"></div>
+            <textarea id="promptInput" rows="2" placeholder="告诉 AI 你想在 Cinema 4D 里做什么…（Enter 发送，Shift+Enter 换行，支持拖拽或 Ctrl+V 粘贴参考图）"></textarea>
+            <div class="composer-actions">
+                <div class="composer-left">
+                    <input type="file" id="fileInput" multiple class="hidden" />
+                    <button id="attachBtn" class="icon-btn" title="添加参考图/文件（也支持拖拽或 Ctrl+V 粘贴截图）">📎 文件</button>
+                    <select id="modelSelect" title="直接切换当前模型"></select>
+                </div>
+                <div class="composer-right">
+                    <button id="stopBtn" class="danger hidden">停止</button>
+                    <button id="sendBtn" class="primary">发送</button>
+                </div>
+            </div>
+        </footer>
+    </div>
+
+    <!-- Drag & Drop Overlay -->
+    <div id="dropOverlay" class="drop-overlay hidden">
+        <div class="drop-overlay-icon">📎</div>
+        <div class="drop-overlay-title">释放鼠标添加参考文件</div>
+        <div class="drop-overlay-desc">支持参考图、贴图、脚本等文件作为 AI 上下文</div>
+    </div>
+
+    <!-- Script Confirmation Modal -->
+    <div class="modal-backdrop hidden" id="confirmModal">
+        <div class="modal-box">
+            <div class="card-title">确认执行 Cinema 4D Python 脚本</div>
+            <div class="card-desc">AI 请求在当前 Cinema 4D 主线程中运行以下脚本（将在撤销步内执行，报错自动回滚）：</div>
+            <pre id="confirmCode"></pre>
+            <div class="modal-footer">
+                <button id="declineScriptBtn">拒绝</button>
+                <button id="approveScriptBtn" class="primary">允许执行</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Chat History Modal -->
+    <div class="modal-backdrop hidden" id="historyModal">
+        <div class="modal-box history-modal-box">
+            <div class="modal-header">
+                <div class="card-title">历史对话记录</div>
+                <button id="closeHistoryBtn" class="icon-btn" title="关闭">✕</button>
+            </div>
+            <div class="history-filter-row">
+                <input type="text" id="historySearchInput" placeholder="搜索对话标题或 .c4d 工程名…" />
+                <label class="checkbox-label">
+                    <input type="checkbox" id="historyOnlyCurrent" />
+                    <span>仅当前工程</span>
+                </label>
+            </div>
+            <div id="historyList" class="history-list"></div>
+            <div class="modal-footer split">
+                <button id="historyNewChatBtn">＋ 新建对话</button>
+                <button id="historyCloseFooterBtn" class="primary">关闭</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Settings Modal -->
+    <div class="modal-backdrop hidden" id="settingsModal">
+        <div class="modal-box settings-modal-box">
+            <div class="modal-header">
+                <div class="card-title">⚙ 接口与设置</div>
+                <button id="closeSettingsBtn" class="icon-btn" title="关闭">✕</button>
+            </div>
+
+            <div class="tabs">
+                <button class="tab-btn active" data-tab="accounts">账号免 API 登录</button>
+                <button class="tab-btn" data-tab="apikeys">API Key 接口</button>
+                <button class="tab-btn" data-tab="general">通用与安全</button>
+            </div>
+
+            <div class="tab-panel active" id="tab-accounts">
+                <p class="hint">直接登录你的 Google / Claude / OpenAI 官方订阅账号，无需购买 API Key。每个 Cinema 4D 进程自动使用独立随机 MCP 端口，多开不打架。</p>
+                <div id="cliCards" class="cli-cards"></div>
+            </div>
+
+            <div class="tab-panel" id="tab-apikeys">
+                <div class="form-row">
+                    <label>选择 API 提供商</label>
+                    <select id="apiProviderEdit">
+                        <option value="openrouter">OpenRouter API</option>
+                        <option value="openai">OpenAI API</option>
+                        <option value="anthropic">Anthropic (Claude) API</option>
+                        <option value="gemini">Google Gemini API</option>
+                        <option value="custom">自定义 OpenAI 兼容接口（DeepSeek / OneAPI / Ollama）</option>
+                    </select>
+                </div>
+                <div class="form-row">
+                    <label>Base URL</label>
+                    <input type="text" id="apiBaseUrl" placeholder="https://..." />
+                </div>
+                <div class="form-row">
+                    <label>API Key</label>
+                    <input type="password" id="apiKeyInput" placeholder="sk-..." />
+                </div>
+                <div class="form-row">
+                    <label>模型（可手动输入或点击拉取最新列表）</label>
+                    <div class="inline-row">
+                        <input type="text" id="apiModelInput" list="apiModelDatalist" placeholder="模型 ID" />
+                        <datalist id="apiModelDatalist"></datalist>
+                        <button id="fetchModelsBtn">拉取模型</button>
+                    </div>
+                </div>
+                <div class="inline-row" style="margin-top: 12px;">
+                    <button id="testApiBtn">测试连接</button>
+                    <button id="saveApiBtn" class="primary">保存并设为默认</button>
+                </div>
+                <div id="apiTestResult" class="hint" style="margin-top: 8px;"></div>
+            </div>
+
+            <div class="tab-panel" id="tab-general">
+                <div class="form-row">
+                    <label>Python 脚本安全模式</label>
+                    <select id="securityModeSelect">
+                        <option value="auto">自动执行（撤销步内运行，报错自动回滚）</option>
+                        <option value="confirm_scripts">执行 Python 脚本前弹窗确认</option>
+                    </select>
+                </div>
+                <div class="form-row">
+                    <label>回复语言</label>
+                    <select id="languageSelect">
+                        <option value="zh">简体中文</option>
+                        <option value="en">English</option>
+                    </select>
+                </div>
+                <div class="form-row">
+                    <label>自定义指令（追加到 System Prompt）</label>
+                    <textarea id="customInstructionsInput" rows="4" placeholder="例如：默认使用 Redshift 材质和 cm 单位，灯光偏柔和电影感…"></textarea>
+                </div>
+                <div class="inline-row" style="margin-top: 12px;">
+                    <button id="saveGeneralBtn" class="primary">保存通用设置</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script src="/ui/app.js"></script>
+</body>
+</html>
