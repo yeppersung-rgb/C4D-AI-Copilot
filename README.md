@@ -22,14 +22,15 @@
   - 设置页内置**一键安装、一键浏览器登录、实时状态检测、退出登录**。
 - **五大 API Key 接口全兼容**：
   - **OpenRouter**、**OpenAI**、**Anthropic (Claude)**、**Google Gemini API**、**自定义 OpenAI 兼容接口**（DeepSeek、OneAPI 中转站、本地 Ollama / LM Studio 等），支持一键拉取最新模型列表与连接测试。
-- **10 个专业 Cinema 4D 主线程内置工具 + 视觉自检**：
+- **11 个专业 Cinema 4D 主线程内置工具 + 视觉自检**：
   - `scene_overview`、`get_object_info`、`create_objects`、`modify_objects`、`delete_objects`
   - `manage_materials`：支持 **Standard**、**Octane Universal PBR** 与 **Redshift 节点材质**（自动检测当前渲染器），一键调节 PBR 参数、贴图、自发光与材质赋予。
   - `create_objects` / `modify_objects`：除内置几何体、灯光、相机、生成器与 MoGraph 外，内置 **Octane**（`oct_light`、`oct_camera`、`oct_sky`、`oct_daylight`、`octane_object` 等标签）与 **Redshift** 快捷创建支持。
   - `manage_mograph`：一键创建/配置 **MoGraph Cloner**（网格/线性/放射/蜂窝/对象模式）并自动挂载与配置 **Plain / Random / Step / Shader / Delay / Formula** 效果器。
   - `run_python`：通过 `SpecialEventAdd` + `MessageData` 队列在 Cinema 4D 主线程 + `StartUndo/EndUndo` 撤销步内安全执行，报错自动 `DoUndo()` 回滚；支持在设置中开启「执行前弹窗确认」。
-  - `render_preview`：支持 `octane_live`（毫秒级直抓当前进程 **Octane Live Viewer** 实时渲染画面，零重算、不打断采样）、`viewport`（极速视口硬件预览）和 `render`（当前渲染器渲染）三模式，`auto` 模式在 Octane 工程下自动优先抓取 Live Viewer。
-  - `list_plugins`：列出已安装的 Cinema 4D 插件与渲染器（Redshift / Octane / Arnold 等）。
+  - `render_preview`：支持 `octane_live`（毫秒级直抓当前进程 **Octane Live Viewer** 实时渲染画面；若 Live Viewer 未打开或处于 `[READY]` 未启动状态，自动非阻塞打开并启动实时渲染）、`viewport`（极速视口硬件预览）和 `render`（当前渲染器渲染）三模式，`auto` 模式在 Octane 工程下自动优先抓取 Live Viewer。
+  - `gsg_library`：直接搜索并一键应用本地 **Greyscalegorilla Plus** 材质库（自动识别 BaseColor / Metallic / Roughness / Normal / Bump 五通道并自动连线到 Octane / Redshift / Standard）、HDRI 与 Gobos。
+  - `list_plugins`：列出已安装的 Cinema 4D 插件与渲染器（Redshift / Octane / Arnold / Greyscalegorilla 等）。
 
 ---
 
